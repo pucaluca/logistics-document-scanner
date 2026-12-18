@@ -1,0 +1,968 @@
+{
+  "name": "Document Reader",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Upload logistics document Form",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "document",
+              "fieldType": "file",
+              "multipleFiles": false,
+              "acceptFileTypes": ".pdf, .jpg, .jpeg, .png",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        -400,
+        16
+      ],
+      "id": "9d6a3663-8ef2-4e5b-8b91-38756ece65fa",
+      "name": "On form submission",
+      "webhookId": "1ea083bd-85e5-45d0-adc8-1ab740833c93"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $binary.document.mimeType }}",
+                    "rightValue": "application/pdf",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "d4937b9e-9429-41e1-bce1-c4b2bc309e44"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "pdf"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "ee5b35c5-2745-40cb-af95-e907a7a908ed",
+                    "leftValue": "={{ $binary.document.mimeType }}",
+                    "rightValue": "image/",
+                    "operator": {
+                      "type": "string",
+                      "operation": "startsWith"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "image"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "other"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -256,
+        0
+      ],
+      "id": "73366c10-79ad-40bb-bd18-a28d9c78c8b7",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "document",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -96,
+        -128
+      ],
+      "id": "e56b7ff5-f4e5-42ab-8a2e-e5911dd410ba",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "01347b7b-623a-4277-a9a2-30c009fc0e58",
+              "leftValue": "={{ ($json.text || '').trim().length }}",
+              "rightValue": 50,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        48,
+        -128
+      ],
+      "id": "02ce6359-ce22-4ab9-bf6f-1605df095447",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "operation": "binaryToPropery",
+        "binaryPropertyName": "document",
+        "destinationKey": "image_base64",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -96,
+        16
+      ],
+      "id": "167e83fc-6f61-4656-b6a2-9baf2bcbbed6",
+      "name": "Extract from Image"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Build the request body for Ollama's /api/chat endpoint\nconst MODEL = 'qwen3-vl:2b-instruct'; // instruct = answers directly, no thinking loop\nconst MAX_TEXT_CHARS = 6000; // long PDFs overflow the model's context; the key fields are near the top\n\nconst SCHEMA = {\n  type: 'object',\n  properties: {\n    doc_type: { type: 'string', enum: ['bill_of_lading', 'commercial_invoice', 'packing_list', 'delivery_note', 'other'] },\n    doc_number: { type: 'string' },\n    related_doc_number: { type: 'string' }, // on a packing list or invoice: the B/L number it belongs to\n    issue_date: { type: 'string' },\n    shipper_name: { type: 'string' },\n    consignee_name: { type: 'string' },\n    port_of_loading: { type: 'string' },\n    port_of_discharge: { type: 'string' },\n    container_numbers: { type: 'array', items: { type: 'string' } },\n    weight_unit: { type: 'string', enum: ['kg', 'lb'] }, // unit the weights are printed in; Validate converts lb to kg\n    items: {\n      type: 'array',\n      items: {\n        type: 'object',\n        properties: {\n          description: { type: 'string' },\n          quantity: { type: 'number' },\n          unit: { type: 'string' }, // packaging unit as printed: bags, cartons, pieces, pallets\n          gross_weight_kg: { type: 'number' },\n        },\n        required: ['description', 'quantity', 'unit', 'gross_weight_kg'],\n      },\n    },\n    total_gross_weight_kg: { type: 'number' },\n  },\n  required: ['doc_type', 'doc_number', 'related_doc_number', 'issue_date', 'shipper_name', 'consignee_name',\n    'port_of_loading', 'port_of_discharge', 'container_numbers', 'weight_unit', 'items', 'total_gross_weight_kg'],\n};\n\nconst SYSTEM_PROMPT = [\n  'You extract data from logistics documents.',\n  'Copy values exactly as printed. Never guess or invent a value.',\n  'If a text field is not on the document, return an empty string.',\n  'If a number is not on the document, return 0.',\n  'Dates must be YYYY-MM-DD.',\n  'doc_type is \"packing_list\" when the title says PACKING LIST, \"bill_of_lading\" when it says BILL OF LADING.',\n  'doc_number is the number of this document itself (for a packing list, the Packing List No.).',\n  'related_doc_number is the bill of lading number printed on a packing list or invoice (B/L No.). On a bill of lading, return an empty string.',\n  'Copy weights exactly as printed, without converting them.',\n  'gross_weight_kg is always the GROSS weight. Never use the NET weight column.',\n  'Set weight_unit to \"lb\" if the weights are printed in pounds (LB, LBS), otherwise \"kg\".',\n  'container_numbers holds only shipping container IDs: 4 capital letters followed by 7 digits.',\n  'Never put package counts, pallet counts, trailer numbers or seal numbers in container_numbers. If there is no container, return an empty list.',\n  'For each cargo line, unit is the packaging word printed next to the quantity (for example bags, cartons, pieces). If none is printed, return an empty string.',\n].join('\\n');\n\nconst isImage = Boolean($json.image_base64);\nconst fullText = String($json.text ?? '');\nconst text = fullText.slice(0, MAX_TEXT_CHARS);\n\nconst userMessage = {\n  role: 'user',\n  content: isImage\n    ? 'Extract the fields from this document image.'\n    : `Extract the fields from this document text:\\n\\n${text}`,\n};\nif (isImage) userMessage.images = [$json.image_base64];\n\nreturn {\n  json: {\n    source: isImage ? 'image' : 'pdf_text',\n    text_was_trimmed: !isImage && fullText.length > MAX_TEXT_CHARS,\n    body: {\n      model: MODEL,\n      stream: false,\n      keep_alive: '10m',\n      options: {\n        temperature: 0,\n        num_predict: 1024, // safety cap: stops a runaway answer after 1,024 tokens\n      },\n      format: SCHEMA,\n      messages: [{ role: 'system', content: SYSTEM_PROMPT }, userMessage],\n    },\n  },\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        16
+      ],
+      "id": "cb8900fc-aa49-47f4-ba8f-68794f8c102e",
+      "name": "Build Ollama Request"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        336,
+        16
+      ],
+      "id": "34f11f7a-3d3c-4ff4-906d-d57dd967c139",
+      "name": "Ask Ollama"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "8a95502a-d3f7-42d3-a64b-bae02be2fe74",
+              "leftValue": "={{ $json.needs_review }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        992,
+        16
+      ],
+      "id": "aa5f826c-e53f-47b2-80e3-475858373c8f",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse the model's JSON and check it with plain rules\nconst CONTAINER_PATTERN = /^[A-Z]{4}\\d{7}$/; // ISO 6346 shape: 4 letters + 7 digits\nconst REQUIRED_TEXT_FIELDS = ['doc_number', 'issue_date', 'shipper_name', 'consignee_name'];\nconst WEIGHT_TOLERANCE = 0.01; // 1 percent\nconst KG_PER_POUND = 0.45359237;\n\n// Package counts the model sometimes copies into the container list, e.g. \"400CARTONS\" or \"10SKIDS\"\nconst PACKAGE_WORDS = /(CARTONS?|CTNS?|SKIDS?|PALLETS?|PLTS?|BAGS?|BOX(ES)?|BALES?|CRATES?|PIECES?|PCS|PKGS?|PACKAGES?|ROLLS?|UNITS?|DRUMS?)$/;\n\n// Where each document came from ('image' or 'pdf_text'), in the same order as the items here\nconst requestItems = $('Build Ollama Request').all();\n\n// Rejects impossible dates like 2026-02-30, which JavaScript would roll over to March\nconst isRealDate = (value) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const parsed = new Date(`${value}T00:00:00Z`);\n  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;\n};\n\n// Turns common printed date formats into YYYY-MM-DD.\n// Returns { value, guessed } or null if the text is not a date we know.\nconst MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };\nconst pad = (n) => String(n).padStart(2, '0');\nconst normalizeDate = (raw) => {\n  const text = String(raw ?? '').trim().toUpperCase();\n  if (isRealDate(text)) return { value: text, guessed: false };\n\n  // 08/14/2026, 14.08.2026, 8-14-26\n  let match = text.match(/^(\\d{1,2})[\\/.\\-](\\d{1,2})[\\/.\\-](\\d{2}|\\d{4})$/);\n  if (match) {\n    let [, first, second, year] = match.map(Number);\n    if (year < 100) year += 2000;\n    // US style (month first) unless the first part can't be a month\n    let month = first;\n    let day = second;\n    if (first > 12) { month = second; day = first; }\n    const value = `${year}-${pad(month)}-${pad(day)}`;\n    // If both parts could be a month, we guessed the order\n    return isRealDate(value) ? { value, guessed: first <= 12 && second <= 12 && first !== second } : null;\n  }\n\n  // 14 AUG 2026, 14-Aug-2026\n  match = text.match(/^(\\d{1,2})[\\s\\-.]+([A-Z]{3})[A-Z]*[\\s\\-.,]+(\\d{4})$/);\n  if (match && MONTHS[match[2]]) {\n    const value = `${match[3]}-${pad(MONTHS[match[2]])}-${pad(match[1])}`;\n    return isRealDate(value) ? { value, guessed: false } : null;\n  }\n\n  // AUG 14, 2026 / AUGUST 14 2026\n  match = text.match(/^([A-Z]{3})[A-Z]*\\.?\\s+(\\d{1,2}),?\\s+(\\d{4})$/);\n  if (match && MONTHS[match[1]]) {\n    const value = `${match[3]}-${pad(MONTHS[match[1]])}-${pad(match[2])}`;\n    return isRealDate(value) ? { value, guessed: false } : null;\n  }\n\n  return null;\n};\n\n// Compares two values ignoring case and extra spaces\nconst sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();\n\n// A plain number (\"300\") or a count with a package word (\"400CARTONS\") is not a container number\nconst isNotAContainer = (value) => /^\\d+$/.test(value) || (/^\\d/.test(value) && PACKAGE_WORDS.test(value));\n\n// ISO 6346 check digit: letters get values 10-38 (skipping multiples of 11), each position is weighted by 2^i\nconst LETTER_VALUES = {};\n{\n  let value = 10;\n  for (const letter of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {\n    if (value % 11 === 0) value++;\n    LETTER_VALUES[letter] = value;\n    value++;\n  }\n}\nconst hasValidCheckDigit = (container) => {\n  let sum = 0;\n  for (let i = 0; i < 10; i++) {\n    const char = container[i];\n    const charValue = /\\d/.test(char) ? Number(char) : LETTER_VALUES[char];\n    sum += charValue * 2 ** i;\n  }\n  return (sum % 11) % 10 === Number(container[10]);\n};\n\nconst output = [];\n\nfor (const [index, item] of $input.all().entries()) {\n  const reasons = [];\n  let doc = {};\n\n  try {\n    doc = JSON.parse(item.json.message?.content ?? '');\n  } catch (error) {\n    reasons.push('Model output is not valid JSON');\n  }\n\n  // Rule 1: required fields are present\n  for (const field of REQUIRED_TEXT_FIELDS) {\n    if (!String(doc[field] ?? '').trim()) reasons.push(`Missing ${field}`);\n  }\n\n  // Rule 2: the date is a real calendar date (converted to YYYY-MM-DD when printed another way)\n  if (doc.issue_date) {\n    const original = String(doc.issue_date).trim();\n    const normalized = normalizeDate(original);\n    if (!normalized) {\n      reasons.push(`issue_date is not a real date: ${original}`);\n    } else {\n      doc.issue_date = normalized.value;\n      if (normalized.guessed) {\n        reasons.push(`Date ${original} was read as ${normalized.value} (month first): check it`);\n      }\n      // A document can't be issued in the future (1 day of slack for time zones)\n      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);\n      if (normalized.value > tomorrow) {\n        reasons.push(`issue_date ${normalized.value} is in the future`);\n      }\n    }\n  }\n\n  // Rule 3: container numbers have the right shape and a correct check digit\n  const rawContainers = Array.isArray(doc.container_numbers) ? doc.container_numbers : [];\n  const containers = rawContainers\n    .map((c) => String(c).replace(/[\\s-]/g, '').toUpperCase())\n    .filter((c) => c && !isNotAContainer(c)); // drop package counts before checking\n  for (const container of containers) {\n    if (!CONTAINER_PATTERN.test(container)) {\n      reasons.push(`Bad container number: ${container}`);\n    } else if (!hasValidCheckDigit(container)) {\n      reasons.push(`Container ${container} has a wrong check digit`);\n    }\n  }\n\n  // Rule 4: weights printed in pounds are converted to kg, and flagged for a human check\n  const lines = Array.isArray(doc.items) ? doc.items : [];\n  const weightUnit = String(doc.weight_unit ?? 'kg').trim().toLowerCase();\n  const isPounds = /^(lb|lbs|pound)/.test(weightUnit);\n  const toKg = (value) => {\n    const number = Number(value) || 0;\n    return isPounds ? Math.round(number * KG_PER_POUND) : number;\n  };\n  for (const line of lines) {\n    line.gross_weight_kg = toKg(line.gross_weight_kg);\n  }\n  const total = toKg(doc.total_gross_weight_kg);\n  if (isPounds) {\n    reasons.push('Weights were printed in lbs and converted to kg: check them');\n  }\n\n  // Rule 5: line weights add up to the total\n  const lineSum = lines.reduce((sum, line) => sum + (Number(line.gross_weight_kg) || 0), 0);\n  if (total > 0 && lineSum > 0 && Math.abs(lineSum - total) > total * WEIGHT_TOLERANCE) {\n    reasons.push(`Item weights add up to ${lineSum} kg but the total says ${total} kg`);\n  }\n\n  // Rule 6: two different parties (a model that can't read often copies one into the other)\n  if (doc.shipper_name && sameText(doc.shipper_name, doc.consignee_name)) {\n    reasons.push('Shipper and consignee are the same');\n  }\n\n  // Rule 7: goods actually travel somewhere\n  if (doc.port_of_loading && sameText(doc.port_of_loading, doc.port_of_discharge)) {\n    reasons.push('Port of loading and port of discharge are the same');\n  }\n\n  // Rule 8: no copy-pasted cargo lines\n  const lineKeys = lines.map((line) => `${String(line.description).toLowerCase()}|${line.quantity}|${line.gross_weight_kg}`);\n  if (new Set(lineKeys).size < lineKeys.length) {\n    reasons.push('Two or more cargo lines are identical');\n  }\n\n  // Rule 9: image-path results always get a human check until accuracy is proven\n  const source = requestItems[index]?.json.source;\n  if (source === 'image') {\n    reasons.push('Read from an image: verify against the original');\n  }\n\n  output.push({\n    json: {\n      processed_at: $now.toISO(),\n      doc_type: doc.doc_type ?? '',\n      doc_number: doc.doc_number ?? '',\n      // Only kept when it points to a different document (the model sometimes repeats doc_number here)\n      related_doc_number: sameText(doc.related_doc_number, doc.doc_number) ? '' : String(doc.related_doc_number ?? '').trim(),\n      issue_date: doc.issue_date ?? '',\n      shipper_name: doc.shipper_name ?? '',\n      consignee_name: doc.consignee_name ?? '',\n      port_of_loading: doc.port_of_loading ?? '',\n      port_of_discharge: doc.port_of_discharge ?? '',\n      container_numbers: containers.join(', '),\n      item_count: lines.length,\n      total_packages: lines.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0),\n      total_gross_weight_kg: total,\n      items_json: JSON.stringify(lines),\n      needs_review: reasons.length > 0,\n      review_reasons: reasons.join('; '),\n      model_seconds: Math.round((item.json.total_duration ?? 0) / 1e9),\n    },\n  });\n}\n\nreturn output;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        464,
+        16
+      ],
+      "id": "142dada9-3791-4ac8-9a46-07ebacf5c0ee",
+      "name": "Validate"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Logistic Document Logs",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Processed",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "doc_number"
+          ],
+          "schema": [
+            {
+              "id": "processed_at",
+              "displayName": "processed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "doc_type",
+              "displayName": "doc_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "doc_number",
+              "displayName": "doc_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "issue_date",
+              "displayName": "issue_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "shipper_name",
+              "displayName": "shipper_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "consignee_name",
+              "displayName": "consignee_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "port_of_loading",
+              "displayName": "port_of_loading",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "port_of_discharge",
+              "displayName": "port_of_discharge",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "container_numbers",
+              "displayName": "container_numbers",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "item_count",
+              "displayName": "item_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "total_gross_weight_kg",
+              "displayName": "total_gross_weight_kg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "items_json",
+              "displayName": "items_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "needs_review",
+              "displayName": "needs_review",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "review_reasons",
+              "displayName": "review_reasons",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "model_seconds",
+              "displayName": "model_seconds",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1136,
+        32
+      ],
+      "id": "bb721000-2aa1-4558-98be-9fd68e06f7f0",
+      "name": "Save to Processed",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "IiJqtmc0px7fFffR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Logistic Document Logs",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1057090,
+          "mode": "list",
+          "cachedResultName": "Needs Review",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=1057090"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "doc_number"
+          ],
+          "schema": [
+            {
+              "id": "processed_at",
+              "displayName": "processed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "doc_type",
+              "displayName": "doc_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "doc_number",
+              "displayName": "doc_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "issue_date",
+              "displayName": "issue_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "shipper_name",
+              "displayName": "shipper_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "consignee_name",
+              "displayName": "consignee_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "port_of_loading",
+              "displayName": "port_of_loading",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "port_of_discharge",
+              "displayName": "port_of_discharge",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "container_numbers",
+              "displayName": "container_numbers",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "item_count",
+              "displayName": "item_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "total_gross_weight_kg",
+              "displayName": "total_gross_weight_kg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "items_json",
+              "displayName": "items_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "needs_review",
+              "displayName": "needs_review",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "review_reasons",
+              "displayName": "review_reasons",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "model_seconds",
+              "displayName": "model_seconds",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1136,
+        -128
+      ],
+      "id": "db16ce21-f766-4370-babd-b1f48db49a4b",
+      "name": "Save to Needs Review",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "IiJqtmc0px7fFffR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "04c5fedd-a712-4871-8881-2807a2c2da6c",
+              "name": "processed_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            },
+            {
+              "id": "57c54111-d4fb-41d2-b4db-533ffbe70245",
+              "name": "needs_review",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "dacbdfec-f763-4f48-8f4b-c399316371c3",
+              "name": "review_reasons",
+              "value": "=Scanned PDF or unsupported file, convert to JPG/PNG: {{ $('Switch').item.binary?.document?.fileName ?? 'the uploaded file' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        208,
+        -128
+      ],
+      "id": "1d72a1e0-80f0-4611-bff0-07d94ad93bbc",
+      "name": "Flag unreadable file"
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -400,
+        144
+      ],
+      "id": "9658372c-e003-4c2e-abd3-13e856e76031",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Logistic Document Logs",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Processed",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        592,
+        16
+      ],
+      "id": "9b1368ec-72df-4f4a-8ad9-3bf818156288",
+      "name": "Read Processed for matching",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "IiJqtmc0px7fFffR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Logistic Document Logs",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1057090,
+          "mode": "list",
+          "cachedResultName": "Needs Review",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=1057090"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        720,
+        16
+      ],
+      "id": "7b43857a-6508-4112-aae6-43533121e2c7",
+      "name": "Read Needs Review for matching",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "IiJqtmc0px7fFffR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Match each packing list to its bill of lading and compare the two.\n// Bills of lading come from two Google Sheets read nodes (set to \"Execute Once\"):\n//   \"Read Processed for matching\" and \"Read Needs Review for matching\".\n// Documents that are not packing lists pass through unchanged.\nconst WEIGHT_TOLERANCE = 0.01; // 1 percent, same as Validate\n\n// Rows from a sheet read node, or an empty list if the node has no rows\nconst rowsFrom = (nodeName) => {\n  try {\n    return $(nodeName).all().map((item) => ({ ...item.json, tab: nodeName.includes('Processed') ? 'Processed' : 'Needs Review' }));\n  } catch (error) {\n    return [];\n  }\n};\n\nconst billsOfLading = [...rowsFrom('Read Processed for matching'), ...rowsFrom('Read Needs Review for matching')]\n  .filter((row) => row.doc_type === 'bill_of_lading' && row.doc_number);\n\nconst normalize = (value) => String(value ?? '').trim().toUpperCase();\nconst containerList = (value) => String(value ?? '')\n  .split(',')\n  .map((c) => c.replace(/[\\s-]/g, '').toUpperCase())\n  .filter(Boolean);\nconst packagesOnRow = (row) => {\n  try {\n    return JSON.parse(row.items_json || '[]').reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);\n  } catch (error) {\n    return 0;\n  }\n};\n// Company names match if one contains the other (\"Rhine Fashion Wholesale GmbH\" vs \"..., Duisburg\")\nconst looseSameName = (a, b) => {\n  const clean = (v) => normalize(v).replace(/[^A-Z0-9 ]/g, '').replace(/\\s+/g, ' ');\n  const [x, y] = [clean(a), clean(b)];\n  return Boolean(x && y) && (x.includes(y) || y.includes(x));\n};\n// Prefer Processed (approved) over Needs Review, then the newest row\nconst pickBest = (rows) => rows.sort((a, b) =>\n  (a.tab === b.tab ? 0 : a.tab === 'Processed' ? -1 : 1) || String(b.processed_at).localeCompare(String(a.processed_at)))[0];\n\nconst output = [];\n\nfor (const item of $('Validate').all()) {\n  const doc = { ...item.json };\n\n  if (doc.doc_type !== 'packing_list') {\n    output.push({ json: { ...doc, match_result: '' } });\n    continue;\n  }\n\n  // 1. Find the bill of lading: by the B/L number printed on the packing list, else by a shared container\n  const reference = normalize(doc.related_doc_number);\n  const packingContainers = containerList(doc.container_numbers);\n  let candidates = reference ? billsOfLading.filter((row) => normalize(row.doc_number) === reference) : [];\n  let foundBy = 'B/L number';\n  if (candidates.length === 0 && packingContainers.length > 0) {\n    candidates = billsOfLading.filter((row) => containerList(row.container_numbers).some((c) => packingContainers.includes(c)));\n    foundBy = 'shared container';\n  }\n  const bill = candidates.length ? pickBest(candidates) : null;\n\n  const reasons = doc.review_reasons ? [doc.review_reasons] : [];\n\n  if (!bill) {\n    const message = `No bill of lading found for this packing list${reference ? ` (looked for ${reference})` : ''}`;\n    reasons.push(message);\n    output.push({ json: { ...doc, match_result: message, needs_review: true, review_reasons: reasons.join('; ') } });\n    continue;\n  }\n\n  // 2. Compare the two documents\n  const problems = [];\n\n  const plWeight = Number(doc.total_gross_weight_kg) || 0;\n  const blWeight = Number(bill.total_gross_weight_kg) || 0;\n  if (Math.abs(plWeight - blWeight) > blWeight * WEIGHT_TOLERANCE) {\n    problems.push(`total weight ${plWeight} kg vs ${blWeight} kg on the B/L`);\n  }\n\n  const plPackages = Number(doc.total_packages) || 0;\n  const blPackages = packagesOnRow(bill);\n  if (plPackages && blPackages && plPackages !== blPackages) {\n    problems.push(`${plPackages} packages vs ${blPackages} on the B/L`);\n  }\n\n  const billContainers = containerList(bill.container_numbers);\n  const onlyOnPacking = packingContainers.filter((c) => !billContainers.includes(c));\n  const onlyOnBill = billContainers.filter((c) => !packingContainers.includes(c));\n  if (onlyOnPacking.length) problems.push(`container ${onlyOnPacking.join(', ')} is not on the B/L`);\n  if (onlyOnBill.length) problems.push(`B/L container ${onlyOnBill.join(', ')} is missing from the packing list`);\n\n  if (!looseSameName(doc.shipper_name, bill.shipper_name)) {\n    problems.push(`shipper \"${doc.shipper_name}\" vs \"${bill.shipper_name}\" on the B/L`);\n  }\n  if (!looseSameName(doc.consignee_name, bill.consignee_name)) {\n    problems.push(`consignee \"${doc.consignee_name}\" vs \"${bill.consignee_name}\" on the B/L`);\n  }\n\n  const where = `${bill.doc_number} (${bill.tab}, found by ${foundBy})`;\n  if (problems.length === 0) {\n    output.push({ json: { ...doc, match_result: `Matches ${where}: weight, packages, containers and parties agree` } });\n  } else {\n    const message = `Does not match ${where}: ${problems.join('; ')}`;\n    reasons.push(message);\n    output.push({ json: { ...doc, match_result: message, needs_review: true, review_reasons: reasons.join('; ') } });\n  }\n}\n\nreturn output;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        848,
+        16
+      ],
+      "id": "ec317e6a-ea17-4c6a-a97e-571d945bcd99",
+      "name": "Match packing list"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Extract from Image",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Flag unreadable file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Build Ollama Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Flag unreadable file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from Image": {
+      "main": [
+        [
+          {
+            "node": "Build Ollama Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Ollama Request": {
+      "main": [
+        [
+          {
+            "node": "Ask Ollama",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Ollama": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Read Processed for matching",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Save to Needs Review",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save to Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flag unreadable file": {
+      "main": [
+        [
+          {
+            "node": "Save to Needs Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Processed for matching": {
+      "main": [
+        [
+          {
+            "node": "Read Needs Review for matching",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Needs Review for matching": {
+      "main": [
+        [
+          {
+            "node": "Match packing list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match packing list": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "8829aebd-20cb-485b-af28-2c9ac900204b",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8a4f8b838ad13aaed4110639ef69934baa5caac260fefdef548aa8b6afcc82ef"
+  },
+  "nodeGroups": [],
+  "id": "46pm6n8dXbkACziv",
+  "tags": []
+}

@@ -1,0 +1,1044 @@
+{
+  "name": "Shipment Assistance",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {
+          "allowFileUploads": true
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        -352,
+        16
+      ],
+      "id": "7f00d835-81dd-4377-b9ab-9dabdfb17fcd",
+      "name": "When chat message received",
+      "webhookId": "345c4a51-24cc-4e8a-a325-1972323a01c5"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "62136061-d69d-4433-ab24-9675505d95e0",
+              "leftValue": "={{ $input.item.binary ? Object.keys($input.item.binary).length : 0 }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -208,
+        16
+      ],
+      "id": "77057bcd-cbaf-4492-9f25-4870667f5f91",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "46pm6n8dXbkACziv",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/46pm6n8dXbkACziv",
+          "cachedResultName": "Document Reader"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        256,
+        -128
+      ],
+      "id": "40104d8f-5037-4eb9-a963-97fdb4177137",
+      "name": "Read Document"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pass the uploaded chat file on under the binary key Document Reader expects.\n// Runs once for all items so a multi-row Read Processed before it still sends one document.\nconst chatItem = $('When chat message received').first();\nconst binary = chatItem.binary ?? {};\nconst firstKey = Object.keys(binary)[0];\n\nreturn [\n  {\n    json: { chatInput: chatItem.json.chatInput, sessionId: chatItem.json.sessionId },\n    binary: { document: binary[firstKey] },\n  },\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        80,
+        -128
+      ],
+      "id": "4ba8d441-3d13-4892-93ab-e495a9e79780",
+      "name": "Rename file to document"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Turn the Document Reader result into a chat summary: what the document is, key dates, and what needs attention\nconst DOC_TYPE_LABELS = {\n  bill_of_lading: 'Bill of lading',\n  commercial_invoice: 'Commercial invoice',\n  packing_list: 'Packing list',\n  delivery_note: 'Delivery note',\n  other: 'Document',\n};\n\nconst formatNumber = (value) => Number(value || 0).toLocaleString('en-US');\n\n// Whole days between two YYYY-MM-DD dates, ignoring time zones\nconst daysBetween = (fromIso, toIso) => {\n  const from = Date.parse(`${fromIso}T00:00:00Z`);\n  const to = Date.parse(`${toIso}T00:00:00Z`);\n  return Math.round((to - from) / 86400000);\n};\n\nconst doc = $('Read Document').item.json;\nconst needsReview = String(doc.needs_review).toUpperCase() === 'TRUE';\n// The match result is shown in its own block, so take it out of the review reasons\nconst matchResult = String(doc.match_result ?? '').trim();\nconst reasonsText = matchResult ? String(doc.review_reasons ?? '').replace(matchResult, '') : String(doc.review_reasons ?? '');\nconst reasons = reasonsText.split(';').map((r) => r.trim()).filter(Boolean);\n// The bill of lading a packing list belongs to: same shipment, so not a duplicate or another shipment\nconst linkedDoc = String(doc.related_doc_number ?? '').trim();\n\n// Unreadable file: the AI never ran, so there is nothing to summarise\nif (!doc.doc_number) {\n  return {\n    json: {\n      output: [\n        '⚠️ **Couldn\\'t read this file**',\n        '',\n        ...reasons.map((r) => `- ${r}`),\n        '',\n        'Next: take a sharp photo or screenshot (JPG/PNG) and send it again.',\n      ].join('\\n'),\n    },\n  };\n}\n\nlet lines = [];\ntry {\n  lines = JSON.parse(doc.items_json || '[]');\n} catch (error) {\n  lines = [];\n}\n\nconst today = $now.toFormat('yyyy-MM-dd');\nconst reply = [];\n\n// Headline\nconst typeLabel = DOC_TYPE_LABELS[doc.doc_type] ?? 'Document';\nreply.push(needsReview\n  ? `⚠️ **${typeLabel} ${doc.doc_number}: saved to Needs Review**`\n  : `✅ **${typeLabel} ${doc.doc_number}: saved to Processed**`);\nreply.push('');\n\n// Summary\nreply.push(`- **Route:** ${doc.port_of_loading || '?'} → ${doc.port_of_discharge || '?'}`);\nreply.push(`- **Shipper:** ${doc.shipper_name || '?'}`);\nreply.push(`- **Consignee:** ${doc.consignee_name || '?'}`);\nif (doc.container_numbers) reply.push(`- **Container:** ${doc.container_numbers}`);\nreply.push('');\n\n// Cargo\nif (lines.length) {\n  reply.push(`**Cargo (${lines.length} lines, ${formatNumber(doc.total_gross_weight_kg)} kg total):**`);\n  for (const line of lines) {\n    const unit = line.unit ? ` ${line.unit}` : '';\n    reply.push(`- ${line.description}: ${formatNumber(line.quantity)}${unit}, ${formatNumber(line.gross_weight_kg)} kg`);\n  }\n  reply.push('');\n}\n\n// Packing list: does it agree with its bill of lading?\nif (doc.doc_type === 'packing_list') {\n  reply.push('**Match with bill of lading:**');\n  if (!matchResult) {\n    reply.push('- ? Not checked');\n  } else if (matchResult.startsWith('Matches')) {\n    reply.push(`- ✅ ${matchResult}`);\n  } else if (matchResult.startsWith('No bill of lading')) {\n    reply.push(`- ❓ ${matchResult}. Upload the bill of lading first, then this packing list again.`);\n  } else {\n    // \"Does not match BL-... (...): problem 1; problem 2\"\n    const [headline, details = ''] = matchResult.split(/:\\s(.+)/);\n    reply.push(`- ❌ ${headline}:`);\n    for (const problem of details.split(';').map((p) => p.trim()).filter(Boolean)) reply.push(`  - ${problem}`);\n  }\n  reply.push('');\n}\n\n// Dates and awareness\nreply.push('**Dates:**');\nif (doc.issue_date) {\n  const age = daysBetween(doc.issue_date, today);\n  let ageText = `${age} days ago`;\n  if (age === 0) ageText = 'today';\n  if (age === 1) ageText = 'yesterday';\n  if (age < 0) ageText = `${-age} days in the future ⚠️ check this date`;\n  reply.push(`- **Issued:** ${doc.issue_date} (${ageText})`);\n}\nreply.push(`- **Read in:** ${doc.model_seconds || '?'} s`);\n\n// Awareness: compare with what Processed held before this upload\nconst before = $('Read Processed').all()\n  .map((item) => item.json)\n  .filter((row) => String(row.doc_number ?? '').trim() !== '');\n// Other shipments = other bills of lading, not packing lists and not this document's own B/L\nconst otherShipments = before.filter((row) => (row.doc_type || 'bill_of_lading') === 'bill_of_lading'\n  && row.doc_number !== doc.doc_number\n  && row.doc_number !== linkedDoc);\nconst notes = [];\n\nconst sameDoc = before.find((row) => row.doc_number === doc.doc_number);\nif (sameDoc) {\n  const savedOn = String(sameDoc.processed_at).slice(0, 10);\n  notes.push(needsReview\n    ? `Processed already has ${doc.doc_number} from ${savedOn}. Compare both before approving.`\n    : `Already saved on ${savedOn}. This upload updated it.`);\n}\n\nconst containers = String(doc.container_numbers ?? '').split(',').map((c) => c.trim()).filter(Boolean);\nfor (const container of containers) {\n  const clash = otherShipments.find((row) => String(row.container_numbers ?? '').split(',')\n    .map((c) => c.trim()).includes(container));\n  if (clash) notes.push(`⚠️ Container ${container} also appears on ${clash.doc_number}. Check for a duplicate.`);\n}\n\nconst sameDestination = otherShipments.filter((row) => String(row.port_of_discharge ?? '').trim().toLowerCase() === String(doc.port_of_discharge ?? '').trim().toLowerCase());\nif (sameDestination.length) {\n  const otherKg = sameDestination.reduce((sum, row) => sum + (Number(row.total_gross_weight_kg) || 0), 0);\n  const list = sameDestination.map((row) => row.doc_number).join(', ');\n  notes.push(`${sameDestination.length} other shipment(s) to ${doc.port_of_discharge}: ${list}. Together with this one: ${formatNumber(otherKg + Number(doc.total_gross_weight_kg || 0))} kg.`);\n}\n\nif (notes.length) {\n  reply.push('');\n  reply.push('**Good to know:**');\n  for (const note of notes) reply.push(`- ${note}`);\n}\n\nif (reasons.length) {\n  reply.push('');\n  reply.push('**Needs your attention:**');\n  for (const reason of reasons) reply.push(`- ${reason}`);\n  reply.push('');\n  reply.push('Next: check it in the Needs Review tab, fix any wrong cells, then tick approved.');\n}\n\nreturn { json: { output: reply.join('\\n') } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        608,
+        -128
+      ],
+      "id": "481929e4-482f-49c4-b9ba-5bdd9b5d8260",
+      "name": "Build summary"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Logistic Document Logs",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Processed",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -96,
+        -128
+      ],
+      "id": "46e79c44-94f8-4752-bb2e-9f87b0606c20",
+      "name": "Read Processed",
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "IiJqtmc0px7fFffR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "tRWXQmGFgDa8y29c",
+          "mode": "list",
+          "cachedResultName": "chat_sessions",
+          "cachedResultUrl": "/projects/uwjLZLyuGiLe1APv/datatables/tRWXQmGFgDa8y29c"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "session_id",
+              "keyValue": "={{ $('When chat message received').item.json.sessionId }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "session_id": "={{ $('When chat message received').item.json.sessionId }}",
+            "last_doc_number": "={{ $('Read Document').item.json.doc_number }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "last_doc_number",
+              "displayName": "last_doc_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        432,
+        -128
+      ],
+      "id": "6408e736-92ab-4d59-a867-c6d473bfc56a",
+      "name": "Remember documents"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "tRWXQmGFgDa8y29c",
+          "mode": "list",
+          "cachedResultName": "chat_sessions",
+          "cachedResultUrl": "/projects/uwjLZLyuGiLe1APv/datatables/tRWXQmGFgDa8y29c"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "session_id",
+              "keyValue": "={{ $('When chat message received').item.json.sessionId }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -96,
+        144
+      ],
+      "id": "98ca352d-91a3-4744-97ae-53e52b7eeb63",
+      "name": "Look up last document",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "1f8ca80f-1eaf-4d12-9529-baef9b4b8c80",
+              "leftValue": "={{ !$json.last_doc_number && !/BL-\\d|[A-Z]{4}\\d{7}|\\ball\\b|\\bevery\\b|\\beach\\b/i.test($('When chat message received').item.json.chatInput) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        128,
+        608
+      ],
+      "id": "c443f3f7-e08d-4558-b36a-d8f04f6c1fa3",
+      "name": "Needs clarification?"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cc644f51-0e70-402d-b287-18e747dfa27f",
+              "name": "output",
+              "value": "Which document do you mean? Send a doc number (like BL-2026-0001) or a container number, or drop a file in the chat. To ask about everything, include the word \"all\".",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        240,
+        480
+      ],
+      "id": "5f3187fa-fe8b-4ed6-b49f-f15229afa407",
+      "name": "Ask which document"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Logistic Document Logs",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Processed",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        240,
+        752
+      ],
+      "id": "bc838acd-fea5-41f1-ac1c-e213cb9af781",
+      "name": "Read sheet for question",
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "IiJqtmc0px7fFffR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pick the rows the question is about (from Processed AND Needs Review),\n// and pre-compute counts and totals so the model never does arithmetic\nconst MAX_ROWS = 25; // keeps the prompt inside the model's 4,096-token context\nconst DETAIL_LIMIT = 5; // more rows than this: leave out cargo lines to save space\n\nconst question = String($('When chat message received').first().json.chatInput ?? '').trim();\nconst lastDoc = String($('Look up last document').first().json.last_doc_number ?? '').trim();\n\nconst formatNumber = (value) => Number(value || 0).toLocaleString('en-US');\nconst upper = (value) => String(value ?? '').trim().toUpperCase();\n\n// Rows from a sheet read node, or an empty list if the node has no rows\nconst rowsFrom = (nodeName) => {\n  try {\n    return $(nodeName).all().map((item) => item.json);\n  } catch (error) {\n    return [];\n  }\n};\n\nconst processedRows = rowsFrom('Read sheet for question')\n  .filter((row) => upper(row.doc_number))\n  .map((row) => ({ ...row, status: 'approved (in Processed)' }));\n\n// Needs Review rows that already moved to Processed are history, so skip them\nconst reviewRows = rowsFrom('Read Needs Review for question')\n  .filter((row) => upper(row.doc_number) && !String(row.moved_to_processed ?? '').trim())\n  .map((row) => ({ ...row, status: 'waiting for review (in Needs Review)' }));\n\nconst allRows = [...processedRows, ...reviewRows];\n\n// Document numbers like BL-2026-0102 or BOL-20260808-D1DV (must contain a digit, so \"re-upload\" is not one)\nconst namedDocs = (question.match(/\\b[A-Z]{2,}-[A-Z0-9-]*\\d[A-Z0-9-]*/gi) ?? []).map(upper);\nconst namedContainers = (question.match(/[A-Z]{4}\\d{7}/gi) ?? []).map(upper);\n// Questions about many documents: counts, lists, totals\nconst asksSummary = /\\b(how many|which|list|all|every|each|any|total|shipments|documents|need review|waiting)\\b/i.test(question);\n// Follow-up about the last upload: \"what's the container on it?\"\nconst asksFollowUp = /\\b(it|its|this|that|the (doc|document|one|file|shipment))\\b/i.test(question);\n\nlet rows;\nlet scope;\nif (namedDocs.length || namedContainers.length) {\n  rows = allRows.filter((row) => namedDocs.includes(upper(row.doc_number))\n    || namedContainers.some((c) => upper(row.container_numbers).split(/,\\s*/).includes(c)));\n  // Bring in linked documents: a packing list's bill of lading, and packing lists of a named bill of lading\n  const linked = new Set(rows.map((row) => upper(row.related_doc_number)).filter(Boolean));\n  const named = new Set(rows.map((row) => upper(row.doc_number)));\n  rows = allRows.filter((row) => named.has(upper(row.doc_number))\n    || linked.has(upper(row.doc_number))\n    || named.has(upper(row.related_doc_number)));\n  scope = `documents named in the question: ${[...namedDocs, ...namedContainers].join(', ')}, plus linked documents`;\n} else if (asksSummary || !lastDoc || !asksFollowUp) {\n  rows = allRows;\n  scope = 'all documents (approved and waiting for review)';\n} else {\n  rows = allRows.filter((row) => upper(row.doc_number) === upper(lastDoc));\n  scope = `the last document in this chat, ${lastDoc}`;\n}\n\nconst truncated = rows.length > MAX_ROWS;\nrows = rows.slice(0, MAX_ROWS);\nconst showCargo = rows.length <= DETAIL_LIMIT;\n\nconst describeRow = (row) => {\n  const parts = [\n    `doc_number: ${row.doc_number}`,\n    `type: ${row.doc_type}`,\n    `status: ${row.status}`,\n    `issue_date: ${row.issue_date}`,\n    `shipper: ${row.shipper_name}`,\n    `consignee: ${row.consignee_name}`,\n    `route: ${row.port_of_loading} -> ${row.port_of_discharge}`,\n    `container: ${row.container_numbers || 'none'}`,\n    `total_gross_weight_kg: ${formatNumber(row.total_gross_weight_kg)}`,\n  ];\n  if (row.related_doc_number) parts.push(`belongs to bill of lading: ${row.related_doc_number}`);\n  if (row.match_result) parts.push(`match with bill of lading: ${row.match_result}`);\n  if (row.status.startsWith('waiting') && row.review_reasons) parts.push(`why it needs review: ${row.review_reasons}`);\n  if (showCargo) {\n    let lines = [];\n    try {\n      lines = JSON.parse(row.items_json || '[]');\n    } catch (error) {\n      lines = [];\n    }\n    const cargo = lines\n      .map((line) => `${line.description}: ${formatNumber(line.quantity)}${line.unit ? ` ${line.unit}` : ''}, ${formatNumber(line.gross_weight_kg)} kg`)\n      .join('; ');\n    parts.push(`cargo: ${cargo || 'none listed'}`);\n  }\n  return parts.join('\\n');\n};\n\n// Totals computed in code. A shipment = one bill of lading (packing lists describe the same shipment).\n// A bill of lading in both tabs counts once.\nconst shipments = new Map();\nfor (const row of rows) {\n  if (row.doc_type !== 'bill_of_lading') continue;\n  if (!shipments.has(upper(row.doc_number))) shipments.set(upper(row.doc_number), row);\n}\nconst byDestination = {};\nfor (const row of shipments.values()) {\n  const port = row.port_of_discharge || 'unknown';\n  byDestination[port] ??= { count: 0, kg: 0, docs: [] };\n  byDestination[port].count += 1;\n  byDestination[port].kg += Number(row.total_gross_weight_kg) || 0;\n  byDestination[port].docs.push(row.doc_number);\n}\nconst waiting = rows.filter((row) => row.status.startsWith('waiting')).map((row) => row.doc_number);\nconst totals = [\n  `documents shown: ${rows.length}`,\n  `shipments (bills of lading, each counted once): ${shipments.size}`,\n  ...Object.entries(byDestination).map(([port, d]) =>\n    `shipments to ${port}: ${d.count} (${d.docs.join(', ')}), ${formatNumber(d.kg)} kg`),\n  `total weight of these shipments: ${formatNumber([...shipments.values()].reduce((sum, row) => sum + (Number(row.total_gross_weight_kg) || 0), 0))} kg`,\n  `waiting for review: ${waiting.length}${waiting.length ? ` (${waiting.join(', ')})` : ''}`,\n].join('\\n');\n\nconst context = rows.length\n  ? rows.map(describeRow).join('\\n\\n') + `\\n\\nPRE-COMPUTED TOTALS (use these, do not count or add numbers yourself):\\n${totals}`\n    + (truncated ? `\\n\\nNote: only the first ${MAX_ROWS} matching documents are shown.` : '')\n  : 'No matching documents.';\n\nreturn [{ json: { question, scope, context } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        592,
+        752
+      ],
+      "id": "adef0518-a248-4fa6-8d0b-ab3d7688422b",
+      "name": "Pick relevant rows"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Answer the question using only the shipping records below.\nUse the pre-computed totals for any counts or weight sums. Never count or add numbers yourself.\nName the document number for each fact.\nAnswer in one or two full sentences. Never answer with only a number or a single word: say what the number is and name the document numbers. If the answer is a list of documents, give the full list in one sentence.\nOnly if none of the records answer the question, reply exactly: \"I found no matching document.\" Never add that sentence to an answer that uses a record.\nA packing list belongs to the bill of lading named in \"belongs to bill of lading\". If a record has \"match with bill of lading\", use it to say whether they agree and why.\n\nToday: {{ $now.toFormat('yyyy-MM-dd') }}\nRecords ({{ $json.scope }}):\n{{ $json.context }}\n\nQuestion: {{ $json.question }}",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        752,
+        752
+      ],
+      "id": "d1ee2674-c713-45a7-a9a1-a418919f79bd",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "model": "qwen3-vl:2b-instruct",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        752,
+        928
+      ],
+      "id": "30908620-39a3-4026-9603-cb94f0826f8c",
+      "name": "Answer question",
+      "credentials": {
+        "ollamaApi": {
+          "id": "WntqnJMf8BfJ243r",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6892d6e4-78c2-496c-bf9b-1e8c09e8d5ca",
+              "name": "output",
+              "value": "={{ $json.text }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1040,
+        752
+      ],
+      "id": "3f9023e5-f9f4-4df7-b28a-6065330e5100",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "10c407ee-8c72-4300-8c0e-fada7aca421b",
+              "leftValue": "={{ /^\\s*approve\\b/i.test($('When chat message received').item.json.chatInput) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        16,
+        432
+      ],
+      "id": "89719d8d-b305-480f-a4eb-5c86a9d2ced8",
+      "name": "Is Approved"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Logistic Document Logs",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1057090,
+          "mode": "list",
+          "cachedResultName": "Needs Review",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=1057090"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        128,
+        288
+      ],
+      "id": "2881dd50-4806-444a-bde2-4c981c3e98b5",
+      "name": "Read Needs Review.",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "IiJqtmc0px7fFffR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Find the Needs Review row the user wants to approve: a doc number named in the message, or the last document in this chat\nconst message = String($('When chat message received').first().json.chatInput ?? '').trim();\nconst lastDoc = String($('Look up last document').first().json.last_doc_number ?? '').trim();\n\n// Words that can follow \"approve\" without being a doc number (\"approve it\", \"approve this please\")\nconst FILLER_WORDS = ['IT', 'THIS', 'THAT', 'THE', 'DOC', 'DOCUMENT', 'ONE', 'PLEASE', 'PLS', 'NOW'];\n\n// Whatever follows \"approve\" is the doc number, so any format works: BL-2026-0103, BOL-20260808-D1DV, 1112223333\nconst named = message.match(/approve\\s+(\\S+)/i);\nconst namedWord = named ? named[1].replace(/[.,!?;:]+$/, '').toUpperCase() : '';\nconst docNumber = namedWord && !FILLER_WORDS.includes(namedWord) ? namedWord : lastDoc.toUpperCase();\n\nif (!docNumber) {\n  return [{ json: { found: false, output: 'Which document should I approve? Type \"approve\" followed by the doc number, like: approve BL-2026-0003' } }];\n}\n\n// Rows for this document that a reviewer has not handled yet, newest first\nconst candidates = $input.all()\n  .map((item) => item.json)\n  .filter((row) => String(row.doc_number ?? '').trim().toUpperCase() === docNumber)\n  .filter((row) => String(row.moved_to_processed ?? '').trim() === '')\n  .sort((a, b) => Date.parse(b.processed_at) - Date.parse(a.processed_at));\n\nif (!candidates.length) {\n  return [{ json: { found: false, output: `Nothing to approve for ${docNumber}: it has no open row in Needs Review. It may already be approved, moved, or never needed review.` } }];\n}\n\nconst row = candidates[0];\nconst alreadyTicked = String(row.approved ?? '').trim().toUpperCase() === 'TRUE';\n\nreturn [{\n  json: {\n    found: true,\n    processed_at: row.processed_at,\n    doc_number: docNumber,\n    output: [\n      alreadyTicked\n        ? `✅ **${docNumber}** was already approved and is waiting to move.`\n        : `✅ **Approved ${docNumber}** (read on ${String(row.processed_at).slice(0, 10)}).`,\n      '',\n      `- **It was in review because:** ${row.review_reasons || 'no reason recorded'}`,\n      '- **Next:** it moves to Processed within 2 minutes. If Processed already holds a newer version, the move is blocked and the reason is written in the sheet.',\n      '- **Values wrong?** Fix them in the Needs Review tab before it moves.',\n    ].join('\\n'),\n  },\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        288,
+        288
+      ],
+      "id": "dee78338-ca9c-44dc-8f04-04480204d69f",
+      "name": "Find row to approve"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "7a6905f9-f1e0-4a30-823c-045caf8397eb",
+              "leftValue": "={{ $json.found }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        448,
+        288
+      ],
+      "id": "92811a37-4c14-4a31-886e-71ec314bb39b",
+      "name": "Row Found"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Logistic Document Logs",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1057090,
+          "mode": "list",
+          "cachedResultName": "Needs Review",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=1057090"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "processed_at": "={{ $json.processed_at }}",
+            "approved": "={{ true }}"
+          },
+          "matchingColumns": [
+            "processed_at"
+          ],
+          "schema": [
+            {
+              "id": "processed_at",
+              "displayName": "processed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "doc_type",
+              "displayName": "doc_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "doc_number",
+              "displayName": "doc_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "issue_date",
+              "displayName": "issue_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "shipper_name",
+              "displayName": "shipper_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "consignee_name",
+              "displayName": "consignee_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "port_of_loading",
+              "displayName": "port_of_loading",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "port_of_discharge",
+              "displayName": "port_of_discharge",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "container_numbers",
+              "displayName": "container_numbers",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "item_count",
+              "displayName": "item_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "total_gross_weight_kg",
+              "displayName": "total_gross_weight_kg",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "items_json",
+              "displayName": "items_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "needs_review",
+              "displayName": "needs_review",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "review_reasons",
+              "displayName": "review_reasons",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "model_seconds",
+              "displayName": "model_seconds",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "approved",
+              "displayName": "approved",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "moved_to_processed",
+              "displayName": "moved_to_processed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        560,
+        144
+      ],
+      "id": "f26ceb2c-428a-4697-8c62-00cc9b1e30a4",
+      "name": "Tick approved",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "IiJqtmc0px7fFffR",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cee62407-c849-4ced-9de7-236d25892513",
+              "name": "output",
+              "value": "={{ $('Find row to approve').item.json.output }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        720,
+        144
+      ],
+      "id": "9fc4b1c6-c3d7-452a-a401-e0893c4db16f",
+      "name": "Approved Reply"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Logistic Document Logs",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1057090,
+          "mode": "list",
+          "cachedResultName": "Needs Review",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=1057090"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        432,
+        752
+      ],
+      "id": "ed034633-7f37-4005-bd93-8b5ab784cef7",
+      "name": "Read Needs Review for question",
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "IiJqtmc0px7fFffR",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Read Processed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Look up last document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Document": {
+      "main": [
+        [
+          {
+            "node": "Remember documents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rename file to document": {
+      "main": [
+        [
+          {
+            "node": "Read Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build summary": {
+      "main": [
+        []
+      ]
+    },
+    "Read Processed": {
+      "main": [
+        [
+          {
+            "node": "Rename file to document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remember documents": {
+      "main": [
+        [
+          {
+            "node": "Build summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Look up last document": {
+      "main": [
+        [
+          {
+            "node": "Is Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs clarification?": {
+      "main": [
+        [
+          {
+            "node": "Ask which document",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read sheet for question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read sheet for question": {
+      "main": [
+        [
+          {
+            "node": "Read Needs Review for question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick relevant rows": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer question": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Approved": {
+      "main": [
+        [
+          {
+            "node": "Read Needs Review.",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs clarification?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Needs Review.": {
+      "main": [
+        [
+          {
+            "node": "Find row to approve",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find row to approve": {
+      "main": [
+        [
+          {
+            "node": "Row Found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Row Found": {
+      "main": [
+        [
+          {
+            "node": "Tick approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tick approved": {
+      "main": [
+        [
+          {
+            "node": "Approved Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Needs Review for question": {
+      "main": [
+        [
+          {
+            "node": "Pick relevant rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "e3d93c42-3502-41e9-b0e8-fafc1fd43382",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8a4f8b838ad13aaed4110639ef69934baa5caac260fefdef548aa8b6afcc82ef"
+  },
+  "nodeGroups": [],
+  "id": "71CUFe1c0OvNzpGB",
+  "tags": []
+}
