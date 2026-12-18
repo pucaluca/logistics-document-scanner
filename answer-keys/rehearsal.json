@@ -1,0 +1,13 @@
+[
+  {"file": "rehearsal-1_BL-2026-0111.png", "doc_type": "bill_of_lading", "doc_number": "BL-2026-0111", "issue_date": "2026-12-08",
+   "shipper_name": "Can Tho Agri Foods JSC", "consignee_name": "Sunrise Asian Grocers Inc.",
+   "port_of_loading": "Ho Chi Minh City (Cat Lai)", "port_of_discharge": "Los Angeles",
+   "container_numbers": ["TGHU6043157"], "note": "seal number 0098211 must not be read as a container",
+   "item_count": 3, "total_packages": 1840, "total_gross_weight_kg": 22530},
+  {"file": "rehearsal-2_PL-2026-0111.pdf", "doc_type": "packing_list", "doc_number": "PL-2026-0111", "related_doc_number": "BL-2026-0111",
+   "container_numbers": ["TGHU6043157"], "item_count": 3, "total_packages": 1840, "total_gross_weight_kg": 22530,
+   "note": "net weight column (20,090 kg) must be ignored", "expected_match": "Matches BL-2026-0111"},
+  {"file": "rehearsal-3_PL-2026-0112_no_BL.png", "doc_type": "packing_list", "doc_number": "PL-2026-0112", "related_doc_number": "BL-2026-0112",
+   "container_numbers": ["TGHU6043162"], "item_count": 2, "total_packages": 1600, "total_gross_weight_kg": 25800,
+   "expected_match": "No bill of lading found (looked for BL-2026-0112)"}
+]

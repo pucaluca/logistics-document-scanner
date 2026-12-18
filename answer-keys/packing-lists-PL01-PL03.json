@@ -1,0 +1,54 @@
+[
+  {
+    "file": "PL01_match.png",
+    "doc_type": "packing_list",
+    "doc_number": "PL-2026-0101",
+    "issue_date": "2026-11-18",
+    "related_doc_number": "BL-2026-0101",
+    "shipper_name": "Hai Phong Ceramics JSC",
+    "consignee_name": "Pacific Tile Distributors",
+    "port_of_loading": "Hai Phong",
+    "port_of_discharge": "Long Beach",
+    "container_numbers": [
+      "MSCU4512038"
+    ],
+    "item_count": 2,
+    "total_packages": 1300,
+    "total_gross_weight_kg": 18700
+  },
+  {
+    "file": "PL02_weight_mismatch.png",
+    "doc_type": "packing_list",
+    "doc_number": "PL-2026-0102",
+    "issue_date": "22 Nov 2026",
+    "related_doc_number": "BL-2026-0102",
+    "shipper_name": "Saigon Garment Export Co., Ltd.",
+    "consignee_name": "Rhine Fashion Wholesale GmbH",
+    "port_of_loading": "Ho Chi Minh City (Cat Lai)",
+    "port_of_discharge": "Rotterdam",
+    "container_numbers": [
+      "OOLU6620182",
+      "OOLU6620198"
+    ],
+    "item_count": 3,
+    "total_packages": 2150,
+    "total_gross_weight_kg": 21150
+  },
+  {
+    "file": "PL03_container_mismatch.png",
+    "doc_type": "packing_list",
+    "doc_number": "PL-2026-0107",
+    "issue_date": "2026-12-03",
+    "related_doc_number": "BL-2026-0107",
+    "shipper_name": "Hanoi Handicraft Export Corp.",
+    "consignee_name": "Northwest Home & Garden",
+    "port_of_loading": "Hai Phong",
+    "port_of_discharge": "Seattle",
+    "container_numbers": [
+      "TCLU5190278"
+    ],
+    "item_count": 6,
+    "total_packages": 1850,
+    "total_gross_weight_kg": 9410
+  }
+]

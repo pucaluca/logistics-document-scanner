@@ -1,0 +1,154 @@
+{
+  "BL-2026-0101": [
+    {
+      "description": "Glazed floor tiles",
+      "quantity": 900,
+      "unit": "cartons",
+      "gross_weight_kg": 13500
+    },
+    {
+      "description": "Ceramic wall tiles",
+      "quantity": 400,
+      "unit": "cartons",
+      "gross_weight_kg": 5200
+    }
+  ],
+  "BL-2026-0102": [
+    {
+      "description": "Cotton T-shirts",
+      "quantity": 1200,
+      "unit": "cartons",
+      "gross_weight_kg": 9600
+    },
+    {
+      "description": "Denim jeans",
+      "quantity": 650,
+      "unit": "cartons",
+      "gross_weight_kg": 7150
+    },
+    {
+      "description": "Polyester jackets",
+      "quantity": 300,
+      "unit": "cartons",
+      "gross_weight_kg": 3900
+    }
+  ],
+  "BL-2026-0103": [
+    {
+      "description": "Jasmine rice 25 kg bags",
+      "quantity": 1000,
+      "unit": "bags",
+      "gross_weight_kg": 25300
+    }
+  ],
+  "BL-2026-0104": [
+    {
+      "description": "Acacia coffee tables",
+      "quantity": 200,
+      "unit": "cartons",
+      "gross_weight_kg": 4536
+    },
+    {
+      "description": "Acacia bookshelves",
+      "quantity": 150,
+      "unit": "cartons",
+      "gross_weight_kg": 4082
+    }
+  ],
+  "BL-2026-0105": [
+    {
+      "description": "Green robusta coffee beans",
+      "quantity": 320,
+      "unit": "bags",
+      "gross_weight_kg": 19200
+    }
+  ],
+  "BL-2026-0106": [
+    {
+      "description": "Linen bed sheets",
+      "quantity": 500,
+      "unit": "cartons",
+      "gross_weight_kg": 6000
+    },
+    {
+      "description": "Linen pillow cases",
+      "quantity": 250,
+      "unit": "cartons",
+      "gross_weight_kg": 1750
+    }
+  ],
+  "BL-2026-0107": [
+    {
+      "description": "Lacquer trays",
+      "quantity": 400,
+      "unit": "cartons",
+      "gross_weight_kg": 2000
+    },
+    {
+      "description": "Bamboo baskets",
+      "quantity": 600,
+      "unit": "pieces",
+      "gross_weight_kg": 900
+    },
+    {
+      "description": "Ceramic vases",
+      "quantity": 250,
+      "unit": "cartons",
+      "gross_weight_kg": 3750
+    },
+    {
+      "description": "Silk cushion covers",
+      "quantity": 180,
+      "unit": "cartons",
+      "gross_weight_kg": 720
+    },
+    {
+      "description": "Water hyacinth rugs",
+      "quantity": 120,
+      "unit": "rolls",
+      "gross_weight_kg": 1440
+    },
+    {
+      "description": "Rattan lamp shades",
+      "quantity": 300,
+      "unit": "pieces",
+      "gross_weight_kg": 600
+    }
+  ],
+  "BL-2026-0108": [
+    {
+      "description": "Frozen shrimp",
+      "quantity": 800,
+      "unit": "cartons",
+      "gross_weight_kg": 9600
+    },
+    {
+      "description": "Frozen pangasius fillets",
+      "quantity": 600,
+      "unit": "cartons",
+      "gross_weight_kg": 7800
+    }
+  ],
+  "BL-2027-0109": [
+    {
+      "description": "Marine rope coils",
+      "quantity": 90,
+      "unit": "pieces",
+      "gross_weight_kg": 2700
+    }
+  ],
+  "BL-2026-0110": [
+    {
+      "description": "Natural rubber sheets RSS3",
+      "quantity": 1260,
+      "unit": "bales",
+      "gross_weight_kg": 42840
+    },
+    {
+      "description": "Rubber floor mats",
+      "quantity": 900,
+      "unit": "cartons",
+      "gross_weight_kg": 10800
+    }
+  ]
+}
