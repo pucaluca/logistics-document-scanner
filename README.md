@@ -6,7 +6,7 @@ Built with n8n and Ollama on an 8 GB MacBook. No paid APIs, and documents never 
 
 Entry for **Arbiter Hacks V1 (General Track)**.
 
-> Demo video: [link to be added]
+> **Demo video (1 min 45 s):** https://youtu.be/FmxhyCuNEG8
 
 ---
 
@@ -102,13 +102,13 @@ The traps included weights in pounds, a wrong container check digit, package cou
 3. Make a Google Sheet with two tabs, **Processed** and **Needs Review** (the names matter). Header row:
    `processed_at, doc_type, doc_number, issue_date, shipper_name, consignee_name, port_of_loading, port_of_discharge, container_numbers, item_count, total_gross_weight_kg, items_json, needs_review, review_reasons, model_seconds`
    then on *Needs Review* add `approved, moved_to_processed`, and on both tabs add `related_doc_number, total_packages, match_result`.
-4. Import the three workflows from `workflows/` and connect your own Google Sheets credential.
+4. Import the three workflow files (`Document-Reader.json`, `Shipment-Assistance.json`, `Approve-Reviewed-Docs.json`, in the main folder) and connect your own Google Sheets credential.
 5. Publish all three, open the Shipment Assistance chat and upload a document from `test-documents/`.
 
 ## Repository contents
 
 ```
-workflows/          n8n workflow exports (Document Reader, Shipment Assistance, Approve Reviewed Docs)
+*.json              n8n workflow exports (Document Reader, Shipment Assistance, Approve Reviewed Docs)
 code/               the Code node scripts (request builder, Validate, Match packing list, Build summary, Pick relevant rows)
 test-documents/     made-up bills of lading and packing lists
 answer-keys/        the expected value for every field
