@@ -1,1 +1,0 @@
-Add S01-S10 stress test images here from your stress_test_pack folder.
