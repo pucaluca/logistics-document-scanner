@@ -80,12 +80,53 @@ Every test document has a written answer key, and every field was scored against
 
 The traps included weights in pounds, a wrong container check digit, package counts printed next to container numbers, a seal number in the container box, a future date and a net weight column next to the gross weight.
 
+Full logs: [`results/v1-stress-test-Dec-11.xlsx`](results/v1-stress-test-Dec-11.xlsx) (before fixes) and [`results/v2-re-test-Dec-13.xlsx`](results/v2-re-test-Dec-13.xlsx) (after). Answer keys are in [`answer-keys/`](answer-keys/).
+
+### Stress test v1 (Dec 11): 7 of 10 passed
+
+87 of 90 fields and 20 of 22 cargo lines were correct. Average read 11.3 s.
+
+| Failure | Document | Likely cause | Confidence | Fixed in v2 |
+| --- | --- | --- | --- | --- |
+| A package count ("400 CARTONS", "300") saved as an extra container number | S01, S02 | The model copied numbers printed next to the container box | High | Yes |
+| Weights printed in pounds saved as kilograms (18,999 kg instead of 8,618 kg) | S04 | Nothing converted units or warned about them | High | Yes: converted, and the document goes to review with a warning |
+| A wrong container check digit (TRLU7712045) was not caught | S08 | The rules only checked the format, not the ISO 6346 check digit | High | Yes |
+
+Smaller issues found in the same run: a future date was only a warning on the card, not a review reason (S09); cargo descriptions kept counts and capitals (S10); the card said "1 lines". These are still open.
+
+### Re-test v2 (Dec 13): 10 of 10 passed
+
+All three failures above were fixed, with no regressions on the seven that already passed. Average read 11.1 s (7 to 18 s). S08 now catches all three planted errors.
+
+### Public sample documents (Dec 11 and Dec 13)
+
+Four real-world sample documents from the web, with messy layouts and unusual forms. These are the hardest test.
+
+- v1: 2 of 4 crashed, 0 of 4 passed.
+- v2: no crashes. 1 passed, and 3 were only partly right (about 3, 6 and 8 of 9 fields).
+- Every partly right document was sent to Needs Review, so no wrong data reached the Processed tab.
+- One run invented a container number by copying an example value from my instructions. I removed every example value from the prompt.
+
+### Demo recording (Dec 19)
+
+| Step | Result |
+| --- | --- |
+| Bill of lading photo (BL-2026-0120) | All fields right, read in 17 s, sent to review because it came from a photo |
+| Its packing list as a PDF | All fields right, read in 9 s, weight mismatch caught (20,300 vs 19,950 kg) |
+| "does PL-2026-0120 match its bill of lading?" | Correct, with both weights |
+| "approve BL-2026-0120" | Moved to Processed within 2 minutes |
+| "how many shipments go to Oakland?" | The count (3) was right, but the answer named no document numbers |
+| "which shipments go to Oakland?" | Listed a packing list as a shipment and stopped mid-sentence |
+
+The code passed the right list (BL-2026-0103, BL-2026-0108, BL-2026-0120) to the model each time. The likely cause is the small 2B model working with 21 records at once. Confidence: medium. The fix I would try first: when a question names a destination, send the model only the documents for that destination.
+
 ## Limitations
 
 - **Poor scans are hard for a 2B model.** Low-quality public samples are mostly not read correctly; the system flags them for a person instead of filing wrong data.
 - **Scanned PDFs** (images inside a PDF) are not read yet. Convert them to JPG or PNG first.
 - **Order matters:** upload a bill of lading before its packing list, or the packing list reports "No bill of lading found".
 - A matching packing list can reach *Processed* before its bill of lading is approved.
+- **Questions about many documents are less reliable.** Questions about one document were right in testing, but a question about all shipments to one place can come back without document numbers or cut short (see the Dec 19 results).
 - Speed: 9 to 21 s per document on an 8 GB M1 MacBook.
 
 ## Tech stack
