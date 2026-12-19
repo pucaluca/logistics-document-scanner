@@ -170,3 +170,7 @@ Everything runs locally. All test documents in this repository are made up; no r
 ## Author
 
 Nguyen Xuan Khoi ([@pucaluca](https://github.com/pucaluca)). Also by me: [Scheduling-AI-Automation-Project](https://github.com/pucaluca/Scheduling-AI-Automation-Project), a dental booking assistant built on the same "AI reads, code decides" idea.
+
+## Copyright
+
+© 2026 Nguyen Xuan Khoi. All rights reserved. You are welcome to read this code to review or learn from it. Please ask me before copying or reusing it in your own project.
