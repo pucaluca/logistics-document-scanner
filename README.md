@@ -6,7 +6,7 @@ Built with n8n and Ollama on an 8 GB MacBook. No paid APIs, and documents never 
 
 Entry for **Arbiter Hacks V1 (General Track)**.
 
-> **Demo video (1 min 45 s):** https://youtu.be/FmxhyCuNEG8
+> **Demo video (2 min 12 s):** https://youtu.be/OgCCTBU7Q1g
 
 ---
 
